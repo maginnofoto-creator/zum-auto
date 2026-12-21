@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1a12">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Zum Auto</title>
+<style>
+:root{--bg:#0e1a12;--ink:#eef5ee;--dim:#8fa695;--acc:#ffb300;--card:#18281d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;-webkit-tap-highlight-color:transparent;user-select:none}
+main{min-height:100%;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 18px);gap:14px}
+h1{margin:0;font-size:18px;font-weight:600;color:var(--dim);letter-spacing:.02em}
+#dist{font-size:clamp(56px,18vw,96px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#dir{font-size:20px;color:var(--dim);min-height:28px}
+#ring{position:relative;width:min(78vw,360px);aspect-ratio:1;border-radius:50%;background:var(--card);border:3px solid #2a3f30}
+#arrow{position:absolute;inset:0;transition:transform .15s linear}
+#arrow svg{width:100%;height:100%}
+#north{position:absolute;inset:0;transition:transform .15s linear}
+#north span{position:absolute;left:50%;top:6px;transform:translateX(-50%);font-weight:700;color:#e8452c;font-size:15px}
+#info{font-size:14px;color:var(--dim);text-align:center;min-height:40px}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:16px 18px;width:100%;max-width:420px;cursor:pointer}
+#save{background:var(--acc);color:#1a1200;font-size:19px}
+#save.warn{background:#e8452c;color:#fff}
+#start{background:#2f6b40;color:#fff;font-size:19px}
+.row{display:flex;gap:10px;width:100%;max-width:420px}
+.row button{background:var(--card);color:var(--ink);font-size:15px;padding:13px}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Zum Auto</h1>
+  <div id="dist">--</div>
+  <div id="dir">Kein Standort gespeichert</div>
+  <div id="ring">
+    <div id="north"><span>N</span></div>
+    <div id="arrow"><svg viewBox="0 0 100 100"><path d="M50 8 L72 62 L50 52 L28 62 Z" fill="#ffb300" stroke="#1a1200" stroke-width="2" stroke-linejoin="round"/></svg></div>
+  </div>
+  <div id="info">Tippe auf Start, damit GPS und Kompass laufen.</div>
+  <button id="start">Start</button>
+  <button id="save" class="hide">Auto-Standort hier speichern</button>
+  <div class="row hide" id="extra">
+    <button id="mode">Modus: GPS</button>
+    <button id="maps">Google Maps</button>
+    <button id="del">Löschen</button>
+  </div>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const KEY='zumauto.car';
+let car=null,pos=null,heading=null,smooth=null,headSrc='',wake=null,armed=0,lastBuzz=0;
+let mode='gps',course=null,anchor=null,courseT=0;
+try{car=JSON.parse(localStorage.getItem(KEY));mode=localStorage.getItem(KEY+'.mode')||'gps'}catch(e){}
+
+const rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
+function distance(a,b){const R=6371000,dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon);
+  const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h))}
+function bearing(a,b){const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat));
+  const x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));
+  return (deg(Math.atan2(y,x))+360)%360}
+const names=['Nord','Nordost','Ost','Südost','Süd','Südwest','West','Nordwest'];
+const compass=b=>names[Math.round(b/45)%8];
+const fmt=m=>m<1000?Math.round(m)+' m':(m/1000).toFixed(m<10000?2:1).replace('.',',')+' km';
+
+let rotA=0,rotN=0;
+function turn(el,target,cur){let d=((target-cur)%360+540)%360-180;const n=cur+d;el.style.transform=`rotate(${n}deg)`;return n}
+
+function render(){
+  $('save').classList.toggle('hide',!pos);
+  $('extra').classList.toggle('hide',!car);
+  if(!car){$('dist').textContent='--';$('dir').textContent='Kein Standort gespeichert';return}
+  if(!pos){$('dir').textContent='Warte auf GPS...';return}
+  const d=distance(pos,car),b=bearing(pos,car);
+  $('dist').textContent=fmt(d);
+  $('dir').textContent=d<15?'Du bist da':'Auto liegt Richtung '+compass(b);
+  let h,state;
+  if(mode==='gps'){
+    h=course??0;
+    const old=Date.now()-courseT>20000;
+    state=course==null?'Fahr kurz los, dann weiß ich deine Richtung':
+      old?'Stillstand: Pfeil nach letzter Fahrtrichtung':'Pfeil = relativ zu deiner Fahrtrichtung';
+    $('arrow').style.opacity=course==null||old?.45:1;
+  }else{
+    h=smooth??0;
+    state=heading==null?'Kein Kompass: Pfeil zeigt relativ zu Norden':'Pfeil nach Kompass';
+    $('arrow').style.opacity=1;
+  }
+  rotA=turn($('arrow'),b-h,rotA);
+  rotN=turn($('north'),-h,rotN);
+  const t=new Date(car.t);
+  $('info').textContent=state+`\nGPS ±${Math.round(pos.acc)} m · gespeichert ${t.toLocaleDateString('de-DE')} ${t.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}`;
+  if(d<25&&Date.now()-lastBuzz>60000&&navigator.vibrate){navigator.vibrate([200,100,200]);lastBuzz=Date.now()}
+}
+$('info').style.whiteSpace='pre-line';
+
+function setHeading(h,src){
+  if(h==null||isNaN(h))return;
+  const so=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+  h=(h+so+360)%360;
+  heading=h;headSrc=src;
+  if(smooth==null)smooth=h;else{const d=((h-smooth)%360+540)%360-180;smooth=(smooth+d*0.25+360)%360}
+  render();
+}
+function onAbs(e){if(e.alpha!=null)setHeading(360-e.alpha,'Kompass')}
+function onIOS(e){if(e.webkitCompassHeading!=null)setHeading(e.webkitCompassHeading,'Kompass')}
+
+async function start(){
+  $('start').classList.add('hide');
+  $('info').textContent='Suche GPS...';
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
+      const r=await DeviceOrientationEvent.requestPermission();
+      if(r==='granted')addEventListener('deviceorientation',onIOS);
+    }else if('ondeviceorientationabsolute' in window){addEventListener('deviceorientationabsolute',onAbs)}
+    else addEventListener('deviceorientation',e=>{if(e.absolute)onAbs(e)});
+  }catch(e){}
+  if(!navigator.geolocation){$('info').textContent='Dieses Gerät hat kein GPS im Browser.';return}
+  navigator.geolocation.watchPosition(p=>{
+    pos={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy};
+    // Fahrtrichtung aus GPS: vom Gerät gemeldet oder aus zwei Punkten berechnet
+    let c=null;
+    if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&p.coords.speed>2)c=p.coords.heading;
+    if(!anchor)anchor=pos;
+    const moved=distance(anchor,pos);
+    if(moved>Math.max(10,Math.min(pos.acc,25))){if(c==null)c=bearing(anchor,pos);anchor=pos}
+    if(c!=null){
+      if(course==null)course=c;else{const d=((c-course)%360+540)%360-180;course=(course+d*0.6+360)%360}
+      courseT=Date.now();
+    }
+    render();
+  },err=>{$('info').textContent=err.code===1?'Standort-Zugriff wurde abgelehnt. In den Browser-Einstellungen erlauben.':'GPS-Fehler: '+err.message},
+  {enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+  keepAwake();
+}
+async function keepAwake(){try{if('wakeLock' in navigator)wake=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('start').classList.contains('hide'))return;if(document.visibilityState==='visible')keepAwake()});
+
+$('start').addEventListener('click',start);
+const showMode=()=>$('mode').textContent='Modus: '+(mode==='gps'?'GPS':'Kompass');
+$('mode').addEventListener('click',()=>{mode=mode==='gps'?'compass':'gps';try{localStorage.setItem(KEY+'.mode',mode)}catch(e){}showMode();render()});
+showMode();
+$('save').addEventListener('click',()=>{
+  if(!pos)return;
+  if(car&&!armed){armed=1;$('save').classList.add('warn');$('save').textContent='Nochmal tippen zum Überschreiben';
+    setTimeout(()=>{armed=0;$('save').classList.remove('warn');$('save').textContent='Auto-Standort hier speichern'},4000);return}
+  armed=0;$('save').classList.remove('warn');$('save').textContent='Gespeichert';
+  car={lat:pos.lat,lon:pos.lon,acc:pos.acc,t:Date.now()};
+  try{localStorage.setItem(KEY,JSON.stringify(car))}catch(e){}
+  if(navigator.vibrate)navigator.vibrate(80);
+  setTimeout(()=>{$('save').textContent='Auto-Standort hier speichern'},1500);
+  render();
+});
+let delArmed=0;
+$('del').addEventListener('click',()=>{
+  if(!delArmed){delArmed=1;$('del').textContent='Sicher?';setTimeout(()=>{delArmed=0;$('del').textContent='Löschen'},3000);return}
+  car=null;try{localStorage.removeItem(KEY)}catch(e){}delArmed=0;$('del').textContent='Löschen';render();
+});
+$('maps').addEventListener('click',()=>{if(car)location.href=`https://www.google.com/maps/dir/?api=1&destination=${car.lat},${car.lon}&travelmode=bicycling`});
+render();
+}
+</script>
+</body>
+</html>
