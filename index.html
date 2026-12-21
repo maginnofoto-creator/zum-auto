@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#0e1a12">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Zum Auto</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{--bg:#0e1a12;--ink:#eef5ee;--dim:#8fa695;--acc:#ffb300;--card:#18281d}
 *{box-sizing:border-box}
@@ -161,6 +164,7 @@ $('del').addEventListener('click',()=>{
 });
 $('maps').addEventListener('click',()=>{if(car)location.href=`https://www.google.com/maps/dir/?api=1&destination=${car.lat},${car.lon}&travelmode=bicycling`});
 render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
